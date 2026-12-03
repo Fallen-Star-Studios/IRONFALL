@@ -43,6 +43,15 @@ public static class Placeholders
         return root;
     }
 
+    public static GameObject Hand()
+    {
+        var root = new GameObject("ProcHand");
+        var skin = new Color(0.87f, 0.68f, 0.55f);
+        Part(PrimitiveType.Cube, root.transform, "Palm", new Vector3(0f, 0.025f, 0.05f), new Vector3(0.09f, 0.03f, 0.1f), skin, false);
+        Part(PrimitiveType.Cube, root.transform, "Fingers", new Vector3(0f, 0.025f, 0.14f), new Vector3(0.08f, 0.02f, 0.08f), skin, false);
+        return root;
+    }
+
     public static GameObject Stump()
     {
         var root = new GameObject("ProcStump");
