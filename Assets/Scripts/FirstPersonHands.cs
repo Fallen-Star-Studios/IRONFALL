@@ -55,18 +55,28 @@ public class FirstPersonHands : MonoBehaviour
         holder.localRotation = Quaternion.Euler(8f, right ? -8f : 8f, 0f);
 
         var prefab = Resources.Load<GameObject>("Character/hand");
-        if (prefab == null)
+        GameObject model;
+        if (prefab != null)
         {
-            Debug.LogWarning("Character/hand model not found.");
-            return holder;
+            model = Instantiate(prefab, holder, false);
         }
-
-        var model = Instantiate(prefab, holder, false);
+        else
+        {
+            Debug.LogWarning("Character/hand model not found, using placeholder hands.");
+            model = Placeholders.Hand();
+            model.transform.SetParent(holder, false);
+        }
         model.name = "HandModel";
         model.transform.localPosition = new Vector3(0f, 0f, -0.08f);
         model.transform.localScale = new Vector3(right ? -1f : 1f, 1f, 1f);
+
+        var skin = AssetSwap.NewMaterial(new Color(0.87f, 0.68f, 0.55f));
+        skin.SetFloat("_Cull", 0f);
         foreach (var r in model.GetComponentsInChildren<Renderer>(true))
         {
+            var mats = new Material[Mathf.Max(1, r.sharedMaterials.Length)];
+            for (int i = 0; i < mats.Length; i++) mats[i] = skin;
+            r.sharedMaterials = mats;
             r.shadowCastingMode = ShadowCastingMode.Off;
             var smr = r as SkinnedMeshRenderer;
             if (smr != null) smr.updateWhenOffscreen = true;
