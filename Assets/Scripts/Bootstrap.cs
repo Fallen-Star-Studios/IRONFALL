@@ -62,7 +62,7 @@ public static class Bootstrap
         hands.Init(player, cam);
         hands.Tools.Equip(1);
 
-        new GameObject("Hud").AddComponent<Hud>().Init(hands.Tools);
+        new GameObject("Hud").AddComponent<Hud>().Init(hands.Tools, hands);
 
         SetLayer(pGo, Layers.Player);
     }
