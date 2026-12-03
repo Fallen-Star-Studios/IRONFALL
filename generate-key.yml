@@ -1,0 +1,63 @@
+name: 3 - Generate Android signing key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    name: Generate key
+    runs-on: ubuntu-latest
+    env:
+      STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Refuse to replace an existing key
+        run: |
+          if [ -f signing/ironfall.keystore ]; then
+            echo "::error::signing/ironfall.keystore already exists. Not replacing it, because a new key would force another uninstall. Delete the file yourself first if you really want a new key."
+            exit 1
+          fi
+
+      - name: Check the password secret
+        run: |
+          if [ -z "$STOREPASS" ]; then
+            echo "::error::Repo secret ANDROID_KEYSTORE_PASSWORD is missing. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          if ! printf '%s' "$STOREPASS" | grep -Eq '^[A-Za-z0-9]{24,}$'; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD must be at least 24 characters, letters and digits only (if the repo is public, the password is the only protection)."
+            exit 1
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate keystore
+        run: |
+          mkdir -p signing
+          keytool -genkeypair -v \
+            -keystore signing/ironfall.keystore \
+            -storetype PKCS12 \
+            -storepass:env STOREPASS \
+            -keypass:env STOREPASS \
+            -alias ironfall \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=IRONFALL, O=Fallen Star Studios, C=US" < /dev/null
+          echo "Key fingerprint (public info, safe to share):"
+          keytool -list -v -keystore signing/ironfall.keystore -storepass:env STOREPASS -alias ironfall | grep -E "SHA256|Valid"
+
+      - name: Commit keystore
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f signing/ironfall.keystore
+          git commit -m "Add Android signing keystore"
+          git push

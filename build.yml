@@ -1,0 +1,189 @@
+name: 2 - Build and release (APK + EXE)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ironfall-build
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Read version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        run: |
+          if [ -f version.txt ]; then VER=$(tr -d '[:space:]' < version.txt); else VER="0.1.0"; fi
+          VER="${VER#v}"
+          if ! echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::version.txt must look like 0.1.0 (found: '$VER')"
+            exit 1
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix:
+        include:
+          - platform: Android
+            target: Android
+            method: BuildScript.BuildAndroid
+          - platform: Windows
+            target: StandaloneWindows64
+            method: BuildScript.BuildWindows
+    env:
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      VER: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: ${{ matrix.platform != 'Android' }}
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: false
+          swap-storage: true
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show signing key fingerprint
+        if: matrix.platform == 'Android' && hashFiles('signing/ironfall.keystore') != ''
+        continue-on-error: true
+        env:
+          STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: keytool -list -v -keystore signing/ironfall.keystore -storepass:env STOREPASS -alias ironfall | grep -E "SHA256|Valid"
+
+      - name: Prepare signing
+        if: matrix.platform == 'Android' && hashFiles('signing/ironfall.keystore') != ''
+        env:
+          STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$STOREPASS" ]; then
+            echo "::error::signing/ironfall.keystore exists but the ANDROID_KEYSTORE_PASSWORD secret is empty."
+            exit 1
+          fi
+          printf '%s' "$STOREPASS" > signing/keystore-pass.txt
+
+      - name: Compute cache key
+        id: keys
+        run: echo "lib=Library-v1-${{ matrix.platform }}-${{ hashFiles('Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Unity Library
+        uses: actions/cache/restore@v4
+        with:
+          path: Library
+          key: ${{ steps.keys.outputs.lib }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ steps.keys.outputs.lib }}-
+            Library-v1-${{ matrix.platform }}-
+
+      - name: Build ${{ matrix.platform }}
+        continue-on-error: true
+        uses: game-ci/unity-builder@v6.0.0
+        with:
+          cliVersion: v0.1.72
+          unityVersion: 2022.3.62f1
+          targetPlatform: ${{ matrix.target }}
+          buildMethod: ${{ matrix.method }}
+          buildName: game
+          androidExportType: androidPackage
+          versioning: None
+          allowDirtyBuild: true
+
+      - name: Remove signing password file
+        if: always()
+        run: rm -f signing/keystore-pass.txt
+
+      - name: Package output
+        id: pkg
+        run: |
+          mkdir -p release
+          if [ "${{ matrix.platform }}" = "Android" ]; then
+            APK=$(find build -name "*.apk" | head -n 1)
+            if [ -z "$APK" ]; then
+              echo "::error::No APK was produced. Search the build step log for 'error CS' or 'BUILD FAILED'."
+              exit 1
+            fi
+            cp "$APK" "release/IRONFALLv${VER}.apk"
+          else
+            DIR=build/StandaloneWindows64
+            if [ ! -f "$DIR/IRONFALL.exe" ]; then
+              echo "::error::No IRONFALL.exe was produced. Search the build step log for 'error CS' or 'BUILD FAILED'."
+              exit 1
+            fi
+            (cd "$DIR" && zip -qr "$GITHUB_WORKSPACE/release/IRONFALLv${VER}-windows.zip" . -x "*DoNotShip*")
+          fi
+          ls -la release
+
+      - name: Save Unity Library
+        if: hashFiles('release/*') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: Library
+          key: ${{ steps.keys.outputs.lib }}-${{ github.run_id }}
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      VER: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Checksum the Windows zip
+        run: |
+          cd release
+          sha256sum "IRONFALLv${VER}-windows.zip" | awk '{print $1}' > "IRONFALLv${VER}-windows.zip.sha256"
+          ls -la
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VER }}
+          name: IRONFALL v${{ env.VER }}
+          files: release/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+
+      - name: Bump version for the next build
+        run: |
+          IFS=. read -r MAJOR MINOR PATCH <<< "$VER"
+          NEW="$MAJOR.$MINOR.$((PATCH + 1))"
+          echo "$NEW" > version.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.txt
+          git commit -m "Bump version to $NEW [skip ci]"
+          git push
