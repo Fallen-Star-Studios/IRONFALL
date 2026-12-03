@@ -6,6 +6,13 @@ public class FirstPersonHands : MonoBehaviour
     public ToolHolder Tools { get; private set; }
 
     PlayerController player;
+    Camera viewCam;
+    Renderer[] leftRs = new Renderer[0];
+    Renderer[] rightRs = new Renderer[0];
+    bool leftLoaded;
+    bool rightLoaded;
+    string leftShader = "none";
+    string rightShader = "none";
     Transform viewRoot;
     Transform leftPivot;
     Transform rightPivot;
@@ -19,6 +26,7 @@ public class FirstPersonHands : MonoBehaviour
     public void Init(PlayerController p, Camera cam)
     {
         player = p;
+        viewCam = cam;
         viewRoot = new GameObject("Viewmodel").transform;
         viewRoot.SetParent(cam.transform, false);
 
@@ -70,9 +78,14 @@ public class FirstPersonHands : MonoBehaviour
         model.transform.localPosition = new Vector3(0f, 0f, -0.08f);
         model.transform.localScale = new Vector3(right ? -1f : 1f, 1f, 1f);
 
+        string shaderName = "none";
+        var first = model.GetComponentInChildren<Renderer>(true);
+        if (first != null && first.sharedMaterial != null && first.sharedMaterial.shader != null) shaderName = first.sharedMaterial.shader.name;
+
         var skin = AssetSwap.NewMaterial(new Color(0.87f, 0.68f, 0.55f));
         skin.SetFloat("_Cull", 0f);
-        foreach (var r in model.GetComponentsInChildren<Renderer>(true))
+        var rs = model.GetComponentsInChildren<Renderer>(true);
+        foreach (var r in rs)
         {
             var mats = new Material[Mathf.Max(1, r.sharedMaterials.Length)];
             for (int i = 0; i < mats.Length; i++) mats[i] = skin;
@@ -81,7 +94,29 @@ public class FirstPersonHands : MonoBehaviour
             var smr = r as SkinnedMeshRenderer;
             if (smr != null) smr.updateWhenOffscreen = true;
         }
+        if (right) { rightRs = rs; rightLoaded = prefab != null; rightShader = shaderName; }
+        else { leftRs = rs; leftLoaded = prefab != null; leftShader = shaderName; }
         return holder;
+    }
+
+    public string DebugInfo()
+    {
+        return Describe("L", leftLoaded, leftShader, leftRs) + "\n" + Describe("R", rightLoaded, rightShader, rightRs);
+    }
+
+    string Describe(string tag, bool loaded, string shader, Renderer[] rs)
+    {
+        int vis = 0;
+        foreach (var r in rs)
+            if (r != null && r.isVisible) vis++;
+        Vector3 sp = Vector3.zero;
+        Vector3 size = Vector3.zero;
+        if (rs.Length > 0 && rs[0] != null)
+        {
+            sp = viewCam.WorldToScreenPoint(rs[0].bounds.center);
+            size = rs[0].bounds.size;
+        }
+        return tag + " loaded=" + loaded + " renderers=" + rs.Length + " visible=" + vis + " origShader=" + shader + " size=" + size.ToString("F2") + " screen=" + sp.ToString("F0");
     }
 
     void Update()
